@@ -39,6 +39,9 @@ spec:
       #       name: iso-server-credentials
       #     urlBase: https://iso.example.com/ibi/
       #     sshKey: "ssh-ed25519 AAAA... user@example"
+      #     # Optional: add generic bootstrap for automated IBI preparation.
+      #     # Requires compatible IBI-O and Metal3 components on the target hub.
+      #     preProvisioning: true
   templateParameterSchema:
     type: object
     additionalProperties: false

@@ -374,6 +374,26 @@ spec:
                             description: ISOJobUID pins the Job adopted by this seed
                               generation run.
                             type: string
+                          isoPreProvisioning:
+                            description: |-
+                              ISOPreProvisioning identifies the bootstrap included in the verified ISO.
+                              It is absent for ordinary live ISOs. Retain it together with ISOURL and ISODigest.
+                            properties:
+                              bootstrapDigest:
+                                description: BootstrapDigest is the SHA-256 digest
+                                  of the frozen Ignition override.
+                                pattern: ^sha256:[a-f0-9]{64}$
+                                type: string
+                              protocolVersion:
+                                description: ProtocolVersion identifies the IBI-O
+                                  guest/controller configuration contract.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            required:
+                            - bootstrapDigest
+                            - protocolVersion
+                            type: object
                           isoServerCACertRef:
                             description: ISOServerCACertRef identifies the durable
                               HTTPS server CA bundle.

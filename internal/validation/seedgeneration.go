@@ -80,6 +80,7 @@ const seedGenerationEffectiveSchema = `{
             "releaseImage": {"type": "string", "minLength": 1},
             "installationDisk": {"type": "string", "minLength": 1},
             "sshKey": {"type": "string"},
+            "preProvisioning": {"type": "boolean"},
             "uploadSecretRef": {
               "type": "object", "additionalProperties": false,
               "properties": {"name": {"type": "string", "minLength": 1}},

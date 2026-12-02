@@ -233,6 +233,9 @@ func makeSeedGenerationISOJob(
 		len(pullSecret.Data[seedGenerationISOConfigKey]) == 0 || uploadSecret == nil {
 		return nil, fmt.Errorf("frozen live ISO credentials or installer configuration are missing")
 	}
+	if err := validateSeedGenerationISOBootstrapConfig(snapshot); err != nil {
+		return nil, err
+	}
 	config := snapshot.ConfigMap
 	if config == nil {
 		return nil, fmt.Errorf("frozen live ISO ConfigMap is missing")
@@ -419,6 +422,9 @@ func (t *provisioningRequestReconcilerTask) reconcileSeedGenerationISO(
 	status := t.object.Status.Extensions.ClusterDetails.SeedGenerationStatus
 	if !status.DetachedCleanupCompleted {
 		return requeueWithShortInterval(), nil
+	}
+	if err := validateSeedGenerationISOBootstrapConfig(snapshot); err != nil {
+		return t.handleSeedGenerationLifecycleError(ctx, "invalid frozen ISO bootstrap", err)
 	}
 	if status.SeedImage == "" || status.ReleaseImageDigest == "" {
 		return t.failSeedGeneration(ctx, provisioningv1alpha1.CRconditionReasons.Failed,
@@ -784,6 +790,22 @@ func (t *provisioningRequestReconcilerTask) completeSeedGenerationISO(
 	result seedGenerationISOResult,
 ) (ctrl.Result, error) {
 	status := t.object.Status.Extensions.ClusterDetails.SeedGenerationStatus
+	if err := validateSeedGenerationISOBootstrapConfig(snapshot); err != nil {
+		return t.handleSeedGenerationLifecycleError(ctx, "invalid frozen ISO bootstrap", err)
+	}
+	bootstrap, enabled, err := frozenSeedGenerationISOBootstrap(snapshot.Document)
+	if err != nil {
+		return t.handleSeedGenerationLifecycleError(ctx, "invalid frozen ISO bootstrap", err)
+	}
+	var capabilities *provisioningv1alpha1.IBIPreProvisioningCapabilities
+	if enabled {
+		frozenCapabilities := bootstrap.Capabilities
+		capabilities = &frozenCapabilities
+	}
+	if status.ISOPreProvisioning != nil && !reflect.DeepEqual(status.ISOPreProvisioning, capabilities) {
+		return t.failSeedGeneration(ctx, provisioningv1alpha1.CRconditionReasons.Failed,
+			"verified live ISO bootstrap does not match the persisted run result")
+	}
 	if status.ISOURL != "" && status.ISOURL != result.URL {
 		return t.failSeedGeneration(ctx, provisioningv1alpha1.CRconditionReasons.Failed,
 			"verified live ISO URL does not match the persisted run result")
@@ -798,6 +820,7 @@ func (t *provisioningRequestReconcilerTask) completeSeedGenerationISO(
 	}
 	status.ISOURL = result.URL
 	status.ISODigest = result.Digest
+	status.ISOPreProvisioning = capabilities
 	status.ISOServerCACertRef = nil
 	if hasCA {
 		status.ISOServerCACertRef = caRef

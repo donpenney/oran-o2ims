@@ -88,7 +88,12 @@ if [[ "$TEST_FAILURE" == installer ]]; then
  exit 1
 fi
 for arg in "$@"; do
- if [[ "$arg" == --dir=* ]]; then echo test-iso-content > "${arg#--dir=}/rhcos-ibi.iso"; fi
+ if [[ "$arg" == --dir=* ]]; then
+  if [[ -n "${TEST_CAPTURE_CONFIG:-}" ]]; then
+   cp "${arg#--dir=}/image-based-installation-config.yaml" "$TEST_CAPTURE_CONFIG"
+  fi
+  echo test-iso-content > "${arg#--dir=}/rhcos-ibi.iso"
+ fi
 done
 `, 0o755)
 	script := strings.NewReplacer("/workspace", root+"/workspace", "/var/run/seedgen", credentials,

@@ -175,6 +175,15 @@ var _ = Describe("ProvisioningRequestValidator", func() {
 			Expect(err).ToNot(HaveOccurred())
 		})
 
+		It("accepts automated preparation ISO generation selected by the template", func() {
+			ct := &provisioningv1alpha1.ClusterTemplate{}
+			Expect(fakeClient.Get(ctx, client.ObjectKey{Name: "seed-template.v1", Namespace: "default"}, ct)).To(Succeed())
+			ct.Spec.TemplateDefaults.UpgradeDefaults.Raw = []byte(`{"seedGeneration":{"seedImage":"quay.io/example/seed:4.22","seedAuthSecretRef":{"name":"push-auth"},"liveISO":{"uploadSecretRef":{"name":"upload"},"urlBase":"https://iso.example.test/images/","preProvisioning":true}}}`)
+			Expect(fakeClient.Update(ctx, ct)).To(Succeed())
+			_, err := validator.ValidateCreate(ctx, newPr)
+			Expect(err).ToNot(HaveOccurred())
+		})
+
 		It("accepts an update selecting a seed generation template before the run starts", func() {
 			_, err := validator.ValidateUpdate(ctx, oldPr, newPr)
 			Expect(err).ToNot(HaveOccurred())

@@ -105,6 +105,19 @@ controller does not reattach it.
 4. Optionally set `liveISO.sshKey` to a public key for SSH access to a server
    booted from the generated ISO. The key is installed for the `core` user and is
    separate from the upload Secret's private key.
+5. To include the generic networking and callback bootstrap for automated IBI
+   preparation, set the template-owned `liveISO.preProvisioning: true`. The hub
+   that consumes this ISO needs compatible IBI-O and Metal3 components. Omitting
+   this option or setting it to `false` produces the ordinary live ISO used for
+   manual preparation. This option adds the guest bootstrap; it does not start
+   target-server preparation or provisioning.
+
+The preparation bootstrap preserves the installer configuration and SSH key.
+IBI-O supplies the target's networking, callback endpoint, callback CA and
+attempt credentials later through its configuration DataImage. Those inputs
+are not baked into the shared bootstrap. ISO generation freezes the exact
+bootstrap and serialized installer configuration for the run; an operator
+restart or update does not replace them with newer assets.
 
 The controller derives the release image from the installed cluster and the
 installation disk from the seed node's rendered `rootDeviceHints`. If either value
@@ -160,6 +173,14 @@ was requested, record `isoURL` and `isoDigest` from the same status object. The 
 identifies the verified HTTPS response; the digest is its SHA-256 checksum. The
 status also includes `releaseImageDigest`, which identifies the pinned release used
 to extract `openshift-install` for the ISO build.
+
+For a preparation-capable ISO, retain `isoPreProvisioning` with that URL and ISO
+digest. Its `protocolVersion` identifies the guest/controller contract and
+`bootstrapDigest` identifies the exact frozen Ignition override. Ordinary ISOs
+omit this object. Capability metadata does not replace the ISO digest or prove
+that a target has compatible hardware and installation disk selection. Keep the
+published ISO available and unchanged while preparation consumers, retries or
+recovery can still need it.
 
 #### Understand failures and clean up the seed cluster
 

@@ -75,6 +75,7 @@ func TestSeedGenerationStatusDeepCopy(t *testing.T) {
 						DetachmentStarted:         true,
 						SeedImage:                 "quay.io/example/seed@sha256:original",
 						ISOServerCACertRef:        &ConfigMapKeyRef{Name: "iso-ca", Namespace: "operator", Key: "ca-bundle.crt"},
+						ISOPreProvisioning:        &IBIPreProvisioningCapabilities{ProtocolVersion: 1, BootstrapDigest: "original-bootstrap"},
 						InputSnapshotResourceUIDs: map[string]string{"pull-secret": "original-uid"},
 					},
 				},
@@ -86,13 +87,15 @@ func TestSeedGenerationStatusDeepCopy(t *testing.T) {
 	status := copied.Status.Extensions.ClusterDetails.SeedGenerationStatus
 	status.StartedAt.Time = started.Time.Add(time.Hour)
 	status.ISOServerCACertRef.Name = "changed-ca"
+	status.ISOPreProvisioning.BootstrapDigest = "changed-bootstrap"
 	status.InputSnapshotResourceUIDs["pull-secret"] = "changed-uid"
 	status.SeedImage = "quay.io/example/seed@sha256:changed"
 
 	untouched := original.Status.Extensions.ClusterDetails.SeedGenerationStatus
 	if !untouched.StartedAt.Equal(&started) || untouched.ISOServerCACertRef.Name != "iso-ca" ||
 		untouched.InputSnapshotResourceUIDs["pull-secret"] != "original-uid" ||
-		untouched.SeedImage != "quay.io/example/seed@sha256:original" {
+		untouched.SeedImage != "quay.io/example/seed@sha256:original" ||
+		untouched.ISOPreProvisioning.BootstrapDigest != "original-bootstrap" {
 		t.Fatal("deep copy changed the original seed generation status")
 	}
 

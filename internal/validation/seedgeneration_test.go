@@ -53,6 +53,36 @@ func TestSeedGenerationSharedSchema(t *testing.T) {
 	}
 }
 
+func TestSeedGenerationPreProvisioningIsTemplateOwned(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		value any
+		valid bool
+	}{
+		{"enabled", true, true},
+		{"disabled", false, true},
+		{"string", "true", false},
+		{"object", map[string]any{}, false},
+		{"null", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data := map[string]any{"seedGeneration": map[string]any{
+				"seedImage": "quay.io/example/seed:4.22", "seedAuthSecretRef": map[string]any{"name": "push-auth"},
+				"liveISO": map[string]any{"urlBase": "https://iso.example.test/ibi/", "uploadSecretRef": map[string]any{"name": "upload"}, "preProvisioning": tc.value},
+			}}
+			if err := ValidateSeedGenerationUpgradeData(data); (err == nil) != tc.valid {
+				t.Fatalf("valid=%v, got %v", tc.valid, err)
+			}
+		})
+	}
+	requestSchema := map[string]any{"type": "object", "additionalProperties": false, "properties": map[string]any{
+		"liveISO": map[string]any{"type": "object", "properties": map[string]any{"preProvisioning": map[string]any{"type": "boolean"}}},
+	}}
+	if err := ValidateSeedGenerationPRSchema(requestSchema); err == nil {
+		t.Fatal("accepted request override of the template-owned ISO capability")
+	}
+}
+
 func TestValidateSeedGenerationTemplateDefaults(t *testing.T) {
 	var templateParameterSchema map[string]any
 	if err := json.Unmarshal([]byte(`{"type":"object","additionalProperties":false,"required":["upgradeParameters"],"properties":{"upgradeParameters":{"type":"object","additionalProperties":false,"required":["seedGeneration"],"properties":{"seedGeneration":{"type":"object","additionalProperties":false,"required":["seedImage","seedAuthSecretRef"],"properties":{"seedImage":{"type":"string"},"seedAuthSecretRef":{"type":"object","additionalProperties":false,"required":["name"],"properties":{"name":{"type":"string","minLength":1}}}}}}}}}`), &templateParameterSchema); err != nil {

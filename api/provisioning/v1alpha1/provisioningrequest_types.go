@@ -193,6 +193,10 @@ type SeedGenerationStatus struct {
 	// ISODigest is the SHA-256 digest of the generated live ISO.
 	ISODigest string `json:"isoDigest,omitempty"`
 
+	// ISOPreProvisioning identifies the bootstrap included in the verified ISO.
+	// It is absent for ordinary live ISOs. Retain it together with ISOURL and ISODigest.
+	ISOPreProvisioning *IBIPreProvisioningCapabilities `json:"isoPreProvisioning,omitempty"`
+
 	// ISOFailureDiagnosticsRef points to the redacted ISO build log retained after a failed Job.
 	ISOFailureDiagnosticsRef *ConfigMapKeyRef `json:"isoFailureDiagnosticsRef,omitempty"`
 
@@ -204,6 +208,19 @@ type SeedGenerationStatus struct {
 
 	// InputSnapshotResourceUIDs pins the per-run immutable ConfigMaps and Secrets.
 	InputSnapshotResourceUIDs map[string]string `json:"inputSnapshotResourceUIDs,omitempty"`
+}
+
+// IBIPreProvisioningCapabilities describes the generic preparation bootstrap in
+// a generated live ISO. The ISO digest binds these capabilities to the artifact;
+// BootstrapDigest separately identifies the exact Ignition override bytes.
+type IBIPreProvisioningCapabilities struct {
+	// ProtocolVersion identifies the IBI-O guest/controller configuration contract.
+	// +kubebuilder:validation:Minimum=1
+	ProtocolVersion int32 `json:"protocolVersion"`
+
+	// BootstrapDigest is the SHA-256 digest of the frozen Ignition override.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	BootstrapDigest string `json:"bootstrapDigest"`
 }
 
 // ConfigMapKeyRef identifies one key in a namespaced ConfigMap.

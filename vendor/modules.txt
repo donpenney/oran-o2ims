@@ -45,6 +45,9 @@ github.com/coreos/go-oidc
 # github.com/coreos/go-semver v0.3.1
 ## explicit; go 1.8
 github.com/coreos/go-semver/semver
+# github.com/coreos/go-systemd/v22 v22.7.0
+## explicit; go 1.23
+github.com/coreos/go-systemd/v22/unit
 # github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
 ## explicit
 github.com/davecgh/go-spew/spew
@@ -425,6 +428,9 @@ github.com/openshift/hive/apis/hive/v1/nutanix
 github.com/openshift/hive/apis/hive/v1/openstack
 github.com/openshift/hive/apis/hive/v1/vsphere
 github.com/openshift/hive/apis/scheme
+# github.com/openshift/image-based-install-operator v0.0.0 => ../../openshift/image-based-install-operator
+## explicit; go 1.26.0
+github.com/openshift/image-based-install-operator/pkg/preparation/bootstrap
 # github.com/openshift/library-go v0.0.0-20261001144932-192662696fc7
 ## explicit; go 1.26.0
 github.com/openshift/library-go/pkg/crypto
@@ -1736,3 +1742,4 @@ sigs.k8s.io/yaml/kyaml
 # github.com/openshift/assisted-service/models => github.com/openshift/assisted-service/models v0.0.0-20260730005937-1b0090e2c563
 # github.com/imdario/mergo => github.com/imdario/mergo v0.3.16
 # github.com/openshift/hive/apis => github.com/openshift/hive/apis v0.0.0-20260415205034-aa1db747a6ba
+# github.com/openshift/image-based-install-operator => ../../openshift/image-based-install-operator

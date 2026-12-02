@@ -108,6 +108,10 @@ On success, collect the status outputs before deleting the request:
   pins the release used to extract `openshift-install` for the ISO build.
 * When `liveISO` is configured, `isoURL` is the verified HTTPS artifact URL and
   `isoDigest` is its SHA-256 digest.
+* When the template sets `liveISO.preProvisioning: true`, `isoPreProvisioning`
+  also identifies the protocol version and exact bootstrap digest. Retain this
+  object with the ISO URL and checksum. The target hub needs compatible IBI-O
+  and Metal3 components to use the bootstrap for automated preparation.
 
 For example, retrieve the generated ISO URL and checksum with:
 

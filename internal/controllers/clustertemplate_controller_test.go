@@ -2249,6 +2249,16 @@ var _ = Describe("seed generation ClusterTemplate defaults", func() {
 		Expect(task.validateUpgradeDefaults()).To(Succeed())
 	})
 
+	It("accepts the template-owned automated preparation ISO capability", func() {
+		task.object.Spec.TemplateDefaults.UpgradeDefaults.Raw = []byte(`{"seedGeneration":{"seedImage":"quay.io/example/seed:4.22","seedAuthSecretRef":{"name":"push-auth"},"liveISO":{"uploadSecretRef":{"name":"upload"},"urlBase":"https://iso.example.test/ibi/","preProvisioning":true}}}`)
+		Expect(task.validateUpgradeDefaults()).To(Succeed())
+	})
+
+	It("rejects an invalid automated preparation ISO capability default", func() {
+		task.object.Spec.TemplateDefaults.UpgradeDefaults.Raw = []byte(`{"seedGeneration":{"seedImage":"quay.io/example/seed:4.22","seedAuthSecretRef":{"name":"push-auth"},"liveISO":{"uploadSecretRef":{"name":"upload"},"urlBase":"https://iso.example.test/ibi/","preProvisioning":"true"}}}`)
+		Expect(task.validateUpgradeDefaults()).To(MatchError(ContainSubstring("preProvisioning")))
+	})
+
 	It("accepts complete seed defaults without a PR seedGeneration schema entry", func() {
 		task.object.Spec.TemplateParameterSchema.Raw = []byte(`{"type":"object","properties":{"upgradeParameters":{"type":"object","additionalProperties":false,"properties":{}}}}`)
 		Expect(task.validateUpgradeDefaults()).To(Succeed())

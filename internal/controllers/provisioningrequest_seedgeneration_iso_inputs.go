@@ -141,13 +141,14 @@ type seedGenerationISOInstallationConfig struct {
 	Metadata   struct {
 		Name string `json:"name"`
 	} `json:"metadata"`
-	SeedImage             string                               `json:"seedImage"`
-	SeedVersion           string                               `json:"seedVersion"`
-	InstallationDisk      string                               `json:"installationDisk"`
-	SSHKey                string                               `json:"sshKey,omitempty"`
-	PullSecret            string                               `json:"pullSecret"`
-	ImageDigestSources    []seedGenerationISOImageDigestSource `json:"imageDigestSources,omitempty"`
-	AdditionalTrustBundle string                               `json:"additionalTrustBundle,omitempty"`
+	SeedImage              string                               `json:"seedImage"`
+	SeedVersion            string                               `json:"seedVersion"`
+	InstallationDisk       string                               `json:"installationDisk"`
+	SSHKey                 string                               `json:"sshKey,omitempty"`
+	PullSecret             string                               `json:"pullSecret"`
+	ImageDigestSources     []seedGenerationISOImageDigestSource `json:"imageDigestSources,omitempty"`
+	AdditionalTrustBundle  string                               `json:"additionalTrustBundle,omitempty"`
+	IgnitionConfigOverride string                               `json:"ignitionConfigOverride,omitempty"`
 }
 
 // The installer's imageDigestSources does not accept mirrorSourcePolicy. That
@@ -187,6 +188,13 @@ func seedGenerationISOConfig(snapshot *seedGenerationInputSnapshot) ([]byte, err
 		InstallationDisk: disk, PullSecret: string(pullSecret.Data[corev1.DockerConfigJsonKey]),
 	}
 	config.Metadata.Name = "ibi-config"
+	bootstrap, enabled, err := frozenSeedGenerationISOBootstrap(document)
+	if err != nil {
+		return nil, err
+	}
+	if enabled {
+		config.IgnitionConfigOverride = bootstrap.IgnitionConfigOverride
+	}
 	config.SSHKey, _ = liveISO["sshKey"].(string)
 	for _, source := range document.ImageDigestSources {
 		config.ImageDigestSources = append(config.ImageDigestSources, seedGenerationISOImageDigestSource{

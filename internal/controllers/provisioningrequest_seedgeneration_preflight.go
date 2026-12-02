@@ -117,6 +117,7 @@ type seedGenerationInputDocument struct {
 	SeedGeneration           map[string]any                    `json:"seedGeneration"`
 	ToolsImage               string                            `json:"toolsImage,omitempty"`
 	ResolvedReleaseImage     string                            `json:"resolvedReleaseImage,omitempty"`
+	ISOBootstrap             *seedGenerationISOBootstrap       `json:"isoBootstrap,omitempty"`
 	ImageDigestSources       []seedGenerationImageDigestSource `json:"imageDigestSources,omitempty"`
 	RegistryTrustedCAs       map[string]string                 `json:"registryTrustedCAs,omitempty"`
 	RegistryTrustedCAKeys    map[string]string                 `json:"registryTrustedCAKeys,omitempty"`
@@ -721,6 +722,9 @@ func (t *provisioningRequestReconcilerTask) resolveSeedGenerationInputSnapshot(
 		return nil, nil, err
 	}
 	document.ToolsImage = toolsImage
+	if err := freezeSeedGenerationISOBootstrap(document); err != nil {
+		return nil, nil, err
+	}
 	pullSecret := credentials["pullSecret"]
 	if len(pullSecret[corev1.DockerConfigJsonKey]) == 0 {
 		return nil, nil, fmt.Errorf("frozen ISO pull credentials are missing")

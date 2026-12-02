@@ -123,6 +123,7 @@ func TestSeedGenerationRunResumesISOAndCleanupPhasesAfterRestart(t *testing.T) {
 	g.Expect(seedGenerationCondition(persisted).Reason).To(Equal(string(provisioningv1alpha1.CRconditionReasons.Completed)))
 	g.Expect(persisted.Status.Extensions.ClusterDetails.SeedGenerationStatus.ISOURL).To(Equal(artifact.URL))
 	g.Expect(persisted.Status.Extensions.ClusterDetails.SeedGenerationStatus.ISODigest).To(Equal(digest))
+	g.Expect(persisted.Status.Extensions.ClusterDetails.SeedGenerationStatus.ISOPreProvisioning).To(BeNil())
 	g.Expect(persisted.Status.ProvisioningStatus.ProvisioningPhase).To(Equal(provisioningv1alpha1.StateFulfilled))
 
 	for range 5 {
