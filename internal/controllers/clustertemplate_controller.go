@@ -338,6 +338,10 @@ func (t *clusterTemplateReconcilerTask) validateHwMgmtDefaults(ctx context.Conte
 		}
 	}
 
+	if err := validateIBIPreparationTemplate(t.object); err != nil {
+		validationErrs = append(validationErrs, err.Error())
+	}
+
 	// Validate hardwareProvisioningTimeout independently of nodeGroupData
 	if t.object.Spec.TemplateDefaults.HwMgmtDefaults.HardwareProvisioningTimeout != nil {
 		if t.object.Spec.TemplateDefaults.HwMgmtDefaults.HardwareProvisioningTimeout.Duration <= 0 {

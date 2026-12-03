@@ -38,6 +38,7 @@ var PRconditionTypes = struct {
 	SeedGenerationRegistryValidated  ConditionType
 	SeedGenerationISOUploadValidated ConditionType
 	SeedGenerationCompleted          ConditionType
+	IBIPreProvisioningCompleted      ConditionType
 }{
 	Validated:                        "ProvisioningRequestValidated",
 	NodeAllocationRequestRendered:    "NodeAllocationRequestRendered",
@@ -53,6 +54,7 @@ var PRconditionTypes = struct {
 	SeedGenerationRegistryValidated:  "SeedGenerationRegistryValidated",
 	SeedGenerationISOUploadValidated: "SeedGenerationISOUploadValidated",
 	SeedGenerationCompleted:          "SeedGenerationCompleted",
+	IBIPreProvisioningCompleted:      "IBIPreProvisioningCompleted",
 }
 
 // ConditionReason is a string representing the condition's reason

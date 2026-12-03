@@ -8,6 +8,7 @@ package v1alpha1
 
 import (
 	hwmgmtv1alpha1 "github.com/openshift-kni/oran-o2ims/api/hardwaremanagement/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 )
@@ -58,11 +59,48 @@ type HwMgmtDefaults struct {
 	// HardwareProvisioningTimeout defines the timeout for hardware provisioning.
 	// +optional
 	HardwareProvisioningTimeout *metav1.Duration `json:"hardwareProvisioningTimeout,omitempty"`
+	// IBIPreProvisioning optionally prepares an uninstalled SNO from a live ISO
+	// before normal IBI cluster installation. References resolve in the
+	// ClusterTemplate namespace. Request overrides require an explicit schema.
+	// +optional
+	IBIPreProvisioning *IBIPreProvisioning `json:"ibiPreProvisioning,omitempty"`
 	// NodeGroupData defines a collection of node group configurations.
 	// +optional
 	// +listType=map
 	// +listMapKey=name
 	NodeGroupData []hwmgmtv1alpha1.NodeGroupData `json:"nodeGroupData,omitempty"`
+}
+
+// IBIPreProvisioning holds preparation defaults. Required artifact fields may
+// instead be supplied through the ClusterTemplate's request schema; validation
+// checks the complete merged configuration before hardware allocation.
+type IBIPreProvisioning struct {
+	// ISOURL is an HTTPS URL on an origin allowed by the IBI operator.
+	// +optional
+	ISOURL string `json:"isoURL,omitempty"`
+	// ISODigest identifies the exact published ISO bytes.
+	// +kubebuilder:validation:Pattern=`^sha256:[a-f0-9]{64}$`
+	// +optional
+	ISODigest string `json:"isoDigest,omitempty"`
+	// ISOPreProvisioning is copied with the URL and digest from the producer's
+	// seedGenerationStatus. It identifies the ISO's generic guest bootstrap.
+	// +optional
+	ISOPreProvisioning *IBIPreProvisioningCapabilities `json:"isoPreProvisioning,omitempty"`
+	// ISOServerCACertRef identifies a ConfigMap containing ca-bundle.crt.
+	// The controller copies its trust data into the target cluster namespace.
+	// +optional
+	ISOServerCACertRef *corev1.LocalObjectReference `json:"isoServerCACertRef,omitempty"`
+	// PreProvisioningTimeout bounds one attempt; it defaults to one hour.
+	// +optional
+	PreProvisioningTimeout *metav1.Duration `json:"preProvisioningTimeout,omitempty"`
+	// MaxRetries is the number of additional attempts after the first.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=10
+	// +optional
+	MaxRetries int32 `json:"maxRetries,omitempty"`
+	// RetryBackoff defaults to five minutes. Explicit zero disables the wait.
+	// +optional
+	RetryBackoff *metav1.Duration `json:"retryBackoff,omitempty"`
 }
 
 // TemplateDefaults defines the default values for templates required for ClusterTemplate.

@@ -170,6 +170,11 @@ gather_resource "hostfirmwaresettings.metal3.io" "metal3/hostfirmwaresettings"
 gather_resource "hostfirmwarecomponents.metal3.io" "metal3/hostfirmwarecomponents"
 gather_resource "preprovisioningimages.metal3.io" "metal3/preprovisioningimages"
 gather_resource "hardwaredata.metal3.io" "metal3/hardwaredata"
+gather_resource "dataimages.metal3.io" "metal3/dataimages"
+
+# IBI preparation and installation resources
+gather_resource "clusterinstances.siteconfig.open-cluster-management.io" "siteconfig/clusterinstances"
+gather_resource "imageclusterinstalls.extensions.hive.openshift.io" "ibi/imageclusterinstalls"
 
 # Secrets referenced by BMH preprovisioningNetworkDataName
 gather_bmh_preprovisioning_secrets

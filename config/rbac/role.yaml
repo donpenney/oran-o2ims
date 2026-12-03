@@ -190,6 +190,16 @@ rules:
   - list
   - watch
 - apiGroups:
+  - extensions.hive.openshift.io
+  resources:
+  - imageclusterinstalls
+  verbs:
+  - delete
+  - get
+  - list
+  - patch
+  - watch
+- apiGroups:
   - hive.openshift.io
   resources:
   - clusterdeployments
@@ -410,6 +420,12 @@ rules:
   - patch
   - update
   - watch
+- apiGroups:
+  - extensions.hive.openshift.io
+  resources:
+  - imageclusterinstalls
+  verbs:
+  - create
 - apiGroups:
   - networking.k8s.io
   resources:

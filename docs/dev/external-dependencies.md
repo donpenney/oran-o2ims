@@ -21,3 +21,12 @@ operators, update the following:
    [test/utils/vars.go](../../test/utils/vars.go) — the e2e suite
    starts the full controller manager, which registers all watches at
    startup. Ensure the API module is declared in `go.mod`.
+
+The optional IBI preparation watch is registered only when the
+`ImageClusterInstall` CRD is discoverable at manager startup. An absent IBI-O
+must not block ordinary provisioning or informer startup. If IBI-O is installed
+later, preparation continues through periodic reconciliation; restart the
+manager to enable its event watch. The creation-time admission probe rejects a
+preparation request before allocation when the running IBI-O API is absent or
+does not support the required gate and allocated-host binding. This guarded
+watch does not require an ICI stub in environments without IBI-O.

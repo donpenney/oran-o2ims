@@ -91,6 +91,73 @@ spec:
                         description: HardwareProvisioningTimeout defines the timeout
                           for hardware provisioning.
                         type: string
+                      ibiPreProvisioning:
+                        description: |-
+                          IBIPreProvisioning optionally prepares an uninstalled SNO from a live ISO
+                          before normal IBI cluster installation. References resolve in the
+                          ClusterTemplate namespace. Request overrides require an explicit schema.
+                        properties:
+                          isoDigest:
+                            description: ISODigest identifies the exact published
+                              ISO bytes.
+                            pattern: ^sha256:[a-f0-9]{64}$
+                            type: string
+                          isoPreProvisioning:
+                            description: |-
+                              ISOPreProvisioning is copied with the URL and digest from the producer's
+                              seedGenerationStatus. It identifies the ISO's generic guest bootstrap.
+                            properties:
+                              bootstrapDigest:
+                                description: BootstrapDigest is the SHA-256 digest
+                                  of the frozen Ignition override.
+                                pattern: ^sha256:[a-f0-9]{64}$
+                                type: string
+                              protocolVersion:
+                                description: ProtocolVersion identifies the IBI-O
+                                  guest/controller configuration contract.
+                                format: int32
+                                minimum: 1
+                                type: integer
+                            required:
+                            - bootstrapDigest
+                            - protocolVersion
+                            type: object
+                          isoServerCACertRef:
+                            description: |-
+                              ISOServerCACertRef identifies a ConfigMap containing ca-bundle.crt.
+                              The controller copies its trust data into the target cluster namespace.
+                            properties:
+                              name:
+                                default: ""
+                                description: |-
+                                  Name of the referent.
+                                  This field is effectively required, but due to backwards compatibility is
+                                  allowed to be empty. Instances of this type with an empty value here are
+                                  almost certainly wrong.
+                                  More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+                                type: string
+                            type: object
+                            x-kubernetes-map-type: atomic
+                          isoURL:
+                            description: ISOURL is an HTTPS URL on an origin allowed
+                              by the IBI operator.
+                            type: string
+                          maxRetries:
+                            description: MaxRetries is the number of additional attempts
+                              after the first.
+                            format: int32
+                            maximum: 10
+                            minimum: 0
+                            type: integer
+                          preProvisioningTimeout:
+                            description: PreProvisioningTimeout bounds one attempt;
+                              it defaults to one hour.
+                            type: string
+                          retryBackoff:
+                            description: RetryBackoff defaults to five minutes. Explicit
+                              zero disables the wait.
+                            type: string
+                        type: object
                       nodeGroupData:
                         description: NodeGroupData defines a collection of node group
                           configurations.

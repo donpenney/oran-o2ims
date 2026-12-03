@@ -7,11 +7,13 @@ SPDX-License-Identifier: Apache-2.0
 package v1alpha1
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -105,4 +107,56 @@ func TestSeedGenerationStatusDeepCopy(t *testing.T) {
 	if copiedRef := untouched.ISOServerCACertRef.DeepCopy(); copiedRef == untouched.ISOServerCACertRef || copiedRef.Name != "iso-ca" {
 		t.Fatal("ConfigMap reference copy must preserve values without sharing the object")
 	}
+}
+
+// Reconciliation changes a copy of cached objects. Preparation defaults and
+// durable operation times must not alias the cache, and must survive the JSON
+// round trip used when a new manager resumes an existing request.
+func TestIBIPreparationSnapshots(t *testing.T) {
+	t.Run("template defaults remain independent", func(t *testing.T) {
+		g := NewWithT(t)
+		original := &ClusterTemplate{Spec: ClusterTemplateSpec{TemplateDefaults: TemplateDefaults{HwMgmtDefaults: HwMgmtDefaults{IBIPreProvisioning: &IBIPreProvisioning{
+			ISOURL: "https://iso.example.com/live.iso", ISODigest: "sha256:artifact",
+			ISOPreProvisioning:     &IBIPreProvisioningCapabilities{ProtocolVersion: 1, BootstrapDigest: "sha256:bootstrap"},
+			ISOServerCACertRef:     &corev1.LocalObjectReference{Name: "iso-trust"},
+			PreProvisioningTimeout: &metav1.Duration{Duration: time.Hour}, RetryBackoff: &metav1.Duration{Duration: time.Minute}, MaxRetries: 2,
+		}}}}}
+		before, err := json.Marshal(original)
+		g.Expect(err).ToNot(HaveOccurred())
+		snapshot := original.DeepCopyObject().(*ClusterTemplate)
+		config := snapshot.Spec.TemplateDefaults.HwMgmtDefaults.IBIPreProvisioning
+		config.ISOPreProvisioning.ProtocolVersion++
+		config.ISOServerCACertRef.Name = "other-trust"
+		config.PreProvisioningTimeout.Duration = 2 * time.Hour
+		config.RetryBackoff.Duration = 0
+		after, err := json.Marshal(original)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(after).To(Equal(before), "merging request overrides into a copy must preserve cached template defaults")
+	})
+	t.Run("request operation survives serialization and copying", func(t *testing.T) {
+		g := NewWithT(t)
+		now := metav1.NewTime(time.Now().UTC().Truncate(time.Second))
+		original := &ProvisioningRequest{}
+		original.Status.Extensions.ClusterDetails = &ClusterDetails{IBIPreProvisioningStatus: &IBIPreProvisioningStatus{
+			RequestedAt: now.DeepCopy(), StartedAt: now.DeepCopy(), OverallDeadline: now.DeepCopy(), CompletedAt: now.DeepCopy(), CancellationStartedAt: now.DeepCopy(),
+			ClusterInstanceUID: "ci-uid", ImageClusterInstallUID: "ici-uid", ImageClusterInstallName: "target", TargetHostUID: "host-uid",
+			Phase: "Completed", Attempt: 2, ConfigurationHash: "accepted-config", ISOServerCABundleDigest: "accepted-trust",
+		}}
+		encoded, err := json.Marshal(original)
+		g.Expect(err).ToNot(HaveOccurred())
+		resumed := &ProvisioningRequest{}
+		g.Expect(json.Unmarshal(encoded, resumed)).To(Succeed())
+		resumedBefore, err := json.Marshal(resumed)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(resumedBefore).To(MatchJSON(encoded), "a new reconciler must retain identity, retry, and timing data")
+		snapshot := resumed.DeepCopyObject().(*ProvisioningRequest)
+		status := snapshot.Status.Extensions.ClusterDetails.IBIPreProvisioningStatus
+		for _, timestamp := range []*metav1.Time{status.RequestedAt, status.StartedAt, status.OverallDeadline, status.CompletedAt, status.CancellationStartedAt} {
+			timestamp.Time = timestamp.Add(time.Hour)
+		}
+		status.TargetHostUID = "replacement"
+		resumedAfter, err := json.Marshal(resumed)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(resumedAfter).To(Equal(resumedBefore), "advancing a request copy must preserve cached operation state")
+	})
 }

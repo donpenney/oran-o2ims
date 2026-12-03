@@ -55,6 +55,7 @@ type provisioningRequestReconcilerTask struct {
 	seedGenerationSpokeClientBuilder func([]byte) (client.Client, error)
 	seedGenerationRegistryPushAccess func(context.Context, string, []byte) error
 	seedGenerationISONow             func() time.Time
+	ibiPreparationGateProbe          func(context.Context) error
 }
 
 // clusterInput holds the merged input data for a cluster
@@ -81,6 +82,7 @@ type timeouts struct {
 	clusterProvisioning  time.Duration
 	clusterConfiguration time.Duration
 	clusterUpgrade       time.Duration
+	ibiPreparation       time.Duration
 }
 
 // Hardware manager client retry configuration constants
@@ -205,6 +207,14 @@ func (t *provisioningRequestReconcilerTask) run(ctx context.Context) (ctrl.Resul
 	}
 	if handled, result, err := t.reconcileSeedGenerationFailureCleanup(ctx); handled || err != nil {
 		return result, err
+	}
+	if status := ibiPreparationStatus(t.object); status != nil {
+		if status.CancellationStartedAt != nil {
+			return t.reconcileIBIPreparationCancellation(ctx)
+		}
+		if status.Phase == ibiPreparationPhaseFailed {
+			return doNotRequeue(), nil
+		}
 	}
 	if t.shouldStopReconciliation() {
 		t.logger.InfoContext(ctx, "Stopping reconciliation due to fatal failure")
@@ -407,7 +417,7 @@ func (t *provisioningRequestReconcilerTask) checkOverallProvisioningTimeout(ctx 
 
 	// Check overall provisioning timeout to catch early failures
 	// Use ProvisioningStatus.UpdateTime when provisioning state changes to InProgress for current generation
-	overallTimeout := t.timeouts.clusterProvisioning + t.timeouts.hardwareProvisioning
+	overallTimeout := t.timeouts.clusterProvisioning + t.timeouts.hardwareProvisioning + t.timeouts.ibiPreparation
 
 	// Only check timeout if we're in a provisioning state (not fulfilled/failed)
 	// and if we have a start time for the current generation
@@ -417,10 +427,23 @@ func (t *provisioningRequestReconcilerTask) checkOverallProvisioningTimeout(ctx 
 			t.object.Status.ProvisioningStatus.ProvisioningPhase == provisioningv1alpha1.StateProgressing) {
 
 		provisioningStartTime := t.object.Status.ProvisioningStatus.UpdateTime.Time
+		if preparation := ibiPreparationStatus(t.object); preparation != nil && preparation.RequestedAt != nil {
+			provisioningStartTime = preparation.RequestedAt.Time
+		}
 		if ctlrutils.TimeoutExceeded(provisioningStartTime, overallTimeout) {
 			t.logger.ErrorContext(ctx, "Overall provisioning timeout exceeded",
 				slog.Duration("elapsed", now.Sub(provisioningStartTime)),
 				slog.Duration("timeout", overallTimeout))
+
+			if preparation := ibiPreparationStatus(t.object); preparation != nil && preparation.CompletedAt == nil {
+				// Timeout must not strand a live deployment behind a terminal
+				// PR failure. Keep hardware and credentials until IBI-O finishes
+				// the same cancellation path used by request deletion.
+				if err := t.startIBIPreparationCancellation(ctx); err != nil {
+					t.logger.ErrorContext(ctx, "Failed to cancel timed out IBI preparation", slog.Any("error", err))
+				}
+				return requeueWithShortInterval()
+			}
 
 			ctlrutils.SetProvisioningStateFailed(t.object,
 				fmt.Sprintf("Overall provisioning timed out after %v", overallTimeout))
@@ -1191,6 +1214,11 @@ func (r *ProvisioningRequestReconciler) handleProvisioningRequestDeletion(
 	// required only when skip-cleanup retains the running cluster.
 	seedCleaned, err := r.cleanupSeedGenerationResources(ctx, provisioningRequest)
 	if err != nil || !seedCleaned {
+		return false, err
+	}
+
+	preparationCleaned, err := r.cleanupIBIPreparation(ctx, provisioningRequest)
+	if err != nil || !preparationCleaned {
 		return false, err
 	}
 

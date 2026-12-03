@@ -15,6 +15,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
@@ -40,8 +41,7 @@ func (r *ProvisioningRequestReconciler) SetupWithManager(mgr ctrl.Manager) error
 		return fmt.Errorf("failed to register AllocatedNode field indexer: %w", err)
 	}
 
-	//nolint:wrapcheck
-	return ctrl.NewControllerManagedBy(mgr).
+	controllerBuilder := ctrl.NewControllerManagedBy(mgr).
 		Named("o2ims-cluster-request").
 		For(
 			&provisioningv1alpha1.ProvisioningRequest{},
@@ -150,8 +150,31 @@ func (r *ProvisioningRequestReconciler) SetupWithManager(mgr ctrl.Manager) error
 				CreateFunc:  func(ce event.CreateEvent) bool { return false },
 				GenericFunc: func(ge event.GenericEvent) bool { return false },
 				DeleteFunc:  func(de event.DeleteEvent) bool { return false },
-			})).
-		Complete(r)
+			}))
+	// IBI-O is optional in ACM. An absent CRD must not prevent ordinary
+	// provisioning or cache startup; preparation still has periodic polling.
+	if _, err := mgr.GetRESTMapper().RESTMapping(ibiImageClusterInstallGVK.GroupKind(), ibiImageClusterInstallGVK.Version); err == nil {
+		controllerBuilder = controllerBuilder.Watches(newIBIImageClusterInstall(),
+			handler.EnqueueRequestsFromMapFunc(r.enqueueProvisioningRequestForICI),
+			builder.WithPredicates(predicate.Funcs{
+				CreateFunc:  func(event.CreateEvent) bool { return true },
+				DeleteFunc:  func(event.DeleteEvent) bool { return true },
+				GenericFunc: func(event.GenericEvent) bool { return false },
+				UpdateFunc: func(e event.UpdateEvent) bool {
+					old, oldOK := e.ObjectOld.(*unstructured.Unstructured)
+					current, currentOK := e.ObjectNew.(*unstructured.Unstructured)
+					return oldOK && currentOK && (!equality.Semantic.DeepEqual(old.Object["status"], current.Object["status"]) ||
+						old.GetGeneration() != current.GetGeneration() || !old.GetDeletionTimestamp().Equal(current.GetDeletionTimestamp()) ||
+						!equality.Semantic.DeepEqual(old.GetAnnotations(), current.GetAnnotations()) || !equality.Semantic.DeepEqual(old.GetLabels(), current.GetLabels()))
+				},
+			}))
+	} else if !meta.IsNoMatchError(err) {
+		return fmt.Errorf("discover optional IBI preparation watch: %w", err)
+	}
+	if err := controllerBuilder.Complete(r); err != nil {
+		return fmt.Errorf("set up ProvisioningRequest controller: %w", err)
+	}
+	return nil
 }
 
 // managedClusterUpdatePredicate triggers on ManagedCluster availability changes and on
@@ -336,4 +359,25 @@ func (r *ProvisioningRequestReconciler) enqueueProvisioningRequestForPolicy(
 	}
 
 	return requests
+}
+
+// The ICI is namespaced; its owning ProvisioningRequest is cluster-scoped.
+func (r *ProvisioningRequestReconciler) enqueueProvisioningRequestForICI(ctx context.Context, object client.Object) []reconcile.Request {
+	name := object.GetLabels()[provisioningv1alpha1.ProvisioningRequestNameLabel]
+	uid := object.GetLabels()[provisioningv1alpha1.ProvisioningRequestUIDLabel]
+	if name == "" || uid == "" {
+		return nil
+	}
+	request := &provisioningv1alpha1.ProvisioningRequest{}
+	if err := r.Client.Get(ctx, client.ObjectKey{Name: name}, request); err != nil {
+		return nil
+	}
+	if string(request.UID) != uid || request.Status.Extensions.ClusterDetails == nil || request.Status.Extensions.ClusterDetails.Name != object.GetNamespace() {
+		return nil
+	}
+	status := ibiPreparationStatus(request)
+	if status != nil && status.ImageClusterInstallUID != "" && status.ImageClusterInstallUID != object.GetUID() {
+		return nil
+	}
+	return []reconcile.Request{{NamespacedName: types.NamespacedName{Name: request.Name}}}
 }

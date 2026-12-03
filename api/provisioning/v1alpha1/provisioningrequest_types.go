@@ -9,6 +9,7 @@ package v1alpha1
 import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 )
 
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
@@ -68,11 +69,40 @@ type ClusterDetails struct {
 	// SeedGenerationStatus holds the state and results of a one-shot seed generation.
 	SeedGenerationStatus *SeedGenerationStatus `json:"seedGenerationStatus,omitempty"`
 
+	// IBIPreProvisioningStatus identifies the preparation operation and retains
+	// its timing across reconciler restarts and missed installer updates.
+	// +optional
+	IBIPreProvisioningStatus *IBIPreProvisioningStatus `json:"ibiPreProvisioningStatus,omitempty"`
+
 	// FulfilledNodeCount records the number of nodes at the time the PR last
 	// reached Fulfilled. Used to detect scale-out operations on subsequent
 	// reconciles — if the rendered ClusterInstance has more nodes than this
 	// value, a scale-out is in progress.
 	FulfilledNodeCount int `json:"fulfilledNodeCount,omitempty"`
+}
+
+// IBIPreProvisioningStatus tracks one target preparation operation. Resource
+// UIDs prevent a replacement object with the same name from being adopted.
+type IBIPreProvisioningStatus struct {
+	// RequestedAt anchors the overall request budget before allocation.
+	RequestedAt *metav1.Time `json:"requestedAt,omitempty"`
+	// StartedAt anchors configuration delivery after ClusterInstance creation.
+	StartedAt          *metav1.Time `json:"startedAt,omitempty"`
+	ClusterInstanceUID types.UID    `json:"clusterInstanceUID,omitempty"`
+	// TargetHostUID binds configuration delivery to the allocated BareMetalHost.
+	TargetHostUID           types.UID `json:"targetHostUID,omitempty"`
+	ImageClusterInstallName string    `json:"imageClusterInstallName,omitempty"`
+	ImageClusterInstallUID  types.UID `json:"imageClusterInstallUID,omitempty"`
+	// ConfigurationHash freezes accepted input once the target is created.
+	ConfigurationHash string `json:"configurationHash,omitempty"`
+	// ISOServerCABundleDigest binds copied trust data across retries and restarts.
+	ISOServerCABundleDigest string `json:"isoServerCABundleDigest,omitempty"`
+	Phase                   string `json:"phase,omitempty"`
+	Attempt                 int32  `json:"attempt,omitempty"`
+	// OverallDeadline is copied from the installer's persisted retry budget.
+	OverallDeadline       *metav1.Time `json:"overallDeadline,omitempty"`
+	CompletedAt           *metav1.Time `json:"completedAt,omitempty"`
+	CancellationStartedAt *metav1.Time `json:"cancellationStartedAt,omitempty"`
 }
 
 // ClusterUpgradeStatus holds the persisted state for a cluster upgrade lifecycle.

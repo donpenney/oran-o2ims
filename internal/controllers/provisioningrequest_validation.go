@@ -303,6 +303,9 @@ func (t *provisioningRequestReconcilerTask) validateAndMergeHwMgmtInput(
 	}
 
 	t.clusterInput.hwMgmtData = mergedData
+	if err := t.validateIBIPreparation(ctx); err != nil {
+		return err
+	}
 
 	// Validate merged nodeGroupData: presence, non-empty, name/role constraints
 	if err := validateMergedNodeGroups(mergedData, t.clusterInput.hostToGroupName); err != nil {
@@ -443,6 +446,9 @@ func (t *provisioningRequestReconcilerTask) validateMergedHwProfiles(ctx context
 // for use with the deep merge functions.
 func hwMgmtDefaultsToMap(defaults provisioningv1alpha1.HwMgmtDefaults) map[string]any {
 	result := make(map[string]any)
+	if defaults.IBIPreProvisioning != nil {
+		result[validation.IBIPreProvisioningKey] = ibiPreparationDefaultsToMap(defaults.IBIPreProvisioning)
+	}
 
 	if defaults.HardwareProvisioningTimeout != nil {
 		result["hardwareProvisioningTimeout"] = defaults.HardwareProvisioningTimeout.Duration.String()

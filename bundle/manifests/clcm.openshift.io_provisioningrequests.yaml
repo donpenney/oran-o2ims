@@ -290,6 +290,64 @@ spec:
                           reconciles — if the rendered ClusterInstance has more nodes than this
                           value, a scale-out is in progress.
                         type: integer
+                      ibiPreProvisioningStatus:
+                        description: |-
+                          IBIPreProvisioningStatus identifies the preparation operation and retains
+                          its timing across reconciler restarts and missed installer updates.
+                        properties:
+                          attempt:
+                            format: int32
+                            type: integer
+                          cancellationStartedAt:
+                            format: date-time
+                            type: string
+                          clusterInstanceUID:
+                            description: |-
+                              UID is a type that holds unique ID values, including UUIDs.  Because we
+                              don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                              intent and helps make sure that UIDs and names do not get conflated.
+                            type: string
+                          completedAt:
+                            format: date-time
+                            type: string
+                          configurationHash:
+                            description: ConfigurationHash freezes accepted input
+                              once the target is created.
+                            type: string
+                          imageClusterInstallName:
+                            type: string
+                          imageClusterInstallUID:
+                            description: |-
+                              UID is a type that holds unique ID values, including UUIDs.  Because we
+                              don't ONLY use UUIDs, this is an alias to string.  Being a type captures
+                              intent and helps make sure that UIDs and names do not get conflated.
+                            type: string
+                          isoServerCABundleDigest:
+                            description: ISOServerCABundleDigest binds copied trust
+                              data across retries and restarts.
+                            type: string
+                          overallDeadline:
+                            description: OverallDeadline is copied from the installer's
+                              persisted retry budget.
+                            format: date-time
+                            type: string
+                          phase:
+                            type: string
+                          requestedAt:
+                            description: RequestedAt anchors the overall request budget
+                              before allocation.
+                            format: date-time
+                            type: string
+                          startedAt:
+                            description: StartedAt anchors configuration delivery
+                              after ClusterInstance creation.
+                            format: date-time
+                            type: string
+                          targetHostUID:
+                            description: TargetHostUID binds configuration delivery
+                              to the allocated BareMetalHost.
+                            type: string
+                        type: object
                       name:
                         description: Contains the name of the created ClusterInstance.
                         type: string

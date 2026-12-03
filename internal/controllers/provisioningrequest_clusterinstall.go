@@ -212,6 +212,9 @@ func (t *provisioningRequestReconcilerTask) buildClusterInstanceUnstructured() (
 	labels := make(map[string]string)
 	labels[provisioningv1alpha1.ProvisioningRequestNameLabel] = t.object.Name
 	renderedClusterInstanceUnstructured.SetLabels(labels)
+	if err := t.addIBIPreparationIntent(renderedClusterInstanceUnstructured); err != nil {
+		return nil, err
+	}
 
 	return renderedClusterInstanceUnstructured, nil
 }
@@ -741,22 +744,12 @@ func getAgentHostname(agent *unstructured.Unstructured) string {
 
 // handleClusterInstallation creates/updates the ClusterInstance to handle the cluster provisioning.
 func (t *provisioningRequestReconcilerTask) handleClusterInstallation(ctx context.Context, clusterInstance *unstructured.Unstructured) error {
-	isDryRun := false
-	err := t.applyClusterInstance(ctx, clusterInstance, isDryRun)
-	if err != nil {
-		return fmt.Errorf("failed to apply the rendered ClusterInstance (%s): %s", clusterInstance.GetName(), err.Error())
+	if err := t.applyAndRecordClusterInstance(ctx, clusterInstance); err != nil {
+		return err
+	}
 
-	} else {
-		// Set ClusterDetails
-		if t.object.Status.Extensions.ClusterDetails == nil {
-			t.object.Status.Extensions.ClusterDetails = &provisioningv1alpha1.ClusterDetails{}
-		}
-		t.object.Status.Extensions.ClusterDetails.Name = clusterInstance.GetName()
-
-		// Update the ProvisioningRequest status with the clusterInstance details
-		if updateErr := ctlrutils.UpdateK8sCRStatus(ctx, t.client, t.object); updateErr != nil {
-			return fmt.Errorf("failed to update status for ProvisioningRequest %s: %w", t.object.Name, updateErr)
-		}
+	if ready, err := t.reconcileIBIPreparation(ctx, clusterInstance.GetName()); err != nil || !ready {
+		return err
 	}
 
 	// Detect scale-out: if the rendered CI has more nodes than the last fulfilled
@@ -1950,4 +1943,27 @@ func assignNodeDetails(renderedCI *unstructured.Unstructured, nodesInfo map[stri
 			}
 		}
 	}
+}
+
+// applyAndRecordClusterInstance records the target before preparation can start.
+func (t *provisioningRequestReconcilerTask) applyAndRecordClusterInstance(ctx context.Context, clusterInstance *unstructured.Unstructured) error {
+	isDryRun := false
+	err := t.applyClusterInstance(ctx, clusterInstance, isDryRun)
+	if err != nil {
+		return fmt.Errorf("failed to apply the rendered ClusterInstance (%s): %s", clusterInstance.GetName(), err.Error())
+
+	} else {
+		// Set ClusterDetails
+		if t.object.Status.Extensions.ClusterDetails == nil {
+			t.object.Status.Extensions.ClusterDetails = &provisioningv1alpha1.ClusterDetails{}
+		}
+		t.object.Status.Extensions.ClusterDetails.Name = clusterInstance.GetName()
+
+		// Update the ProvisioningRequest status with the clusterInstance details
+		if updateErr := ctlrutils.UpdateK8sCRStatus(ctx, t.client, t.object); updateErr != nil {
+			return fmt.Errorf("failed to update status for ProvisioningRequest %s: %w", t.object.Name, updateErr)
+		}
+	}
+
+	return nil
 }

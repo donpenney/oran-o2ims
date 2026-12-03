@@ -156,6 +156,9 @@ func (t *provisioningRequestReconcilerTask) createClusterInstanceNamespace(
 	labels := make(map[string]string)
 	labels[provisioningv1alpha1.ProvisioningRequestNameLabel] = t.object.Name
 	namespace.SetLabels(labels)
+	if t.ibiPreparationConfig() != nil {
+		namespace.Annotations = map[string]string{ibiPreparationRequestAnnotation: string(t.object.UID)}
+	}
 
 	err := ctlrutils.CreateK8sCR(ctx, t.logger, t.client, namespace, t.object, ctlrutils.UPDATE)
 	if err != nil {
