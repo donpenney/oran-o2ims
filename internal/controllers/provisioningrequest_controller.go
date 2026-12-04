@@ -1289,9 +1289,11 @@ func (r *ProvisioningRequestReconciler) handleProvisioningRequestDeletion(
 		} else {
 			if clusterInstance.DeletionTimestamp.IsZero() {
 				r.Logger.InfoContext(ctx, fmt.Sprintf("Deleting ClusterInstance (%s)", clusterInstanceName))
-				if err := r.Client.Delete(ctx, clusterInstance); err != nil {
+				if err := r.Client.Delete(ctx, clusterInstance, client.Preconditions{UID: &clusterInstance.UID}); err != nil {
 					return false, fmt.Errorf("failed to delete ClusterInstance %s: %w", clusterInstanceName, err)
 				}
+			} else if err := r.releaseIBIPreparationPause(ctx, provisioningRequest, clusterInstance); err != nil {
+				return false, err
 			}
 			r.Logger.InfoContext(ctx, fmt.Sprintf("Waiting for ClusterInstance (%s) to be deleted", clusterInstanceName))
 			return false, nil

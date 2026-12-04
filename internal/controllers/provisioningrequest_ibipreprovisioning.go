@@ -48,6 +48,7 @@ const (
 	ibiPreparationOwnedByLabel       = "siteconfig.open-cluster-management.io/owned-by"
 	ibiPreparationAPITimeout         = 30 * time.Second
 	ibiPreparationPhaseFailed        = "Failed"
+	ibiPreparationPausePrefix        = "o-cloud-manager:ibi-preparation-cleanup:"
 )
 
 var ibiImageClusterInstallGVK = schema.GroupVersionKind{
@@ -816,9 +817,9 @@ func (t *provisioningRequestReconcilerTask) reconcileIBIPreparationCancellation(
 	return doNotRequeue(), t.setIBIPreparationProgress(ctx, ibiPreparationPhaseFailed, "IBI preparation timed out; installer cleanup completed", false)
 }
 
-// cleanupIBIPreparation establishes a SiteConfig suppression barrier before
+// cleanupIBIPreparation establishes a SiteConfig pause barrier before
 // deleting the ICI. Its finalizer must finish while allocation and credentials
-// still exist. Suppression applies only to cancellation, not ordinary updates.
+// still exist. The pause applies only to cancellation, not ordinary updates.
 func (r *ProvisioningRequestReconciler) cleanupIBIPreparation(ctx context.Context, request *provisioningv1alpha1.ProvisioningRequest) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, ibiPreparationAPITimeout)
 	defer cancel()
@@ -852,7 +853,7 @@ func (r *ProvisioningRequestReconciler) cleanupIBIPreparation(ctx context.Contex
 	if name == "" {
 		return false, fmt.Errorf("preparation cleanup has no target namespace")
 	}
-	if ready, err := r.suppressIBIPreparation(ctx, request, name, status); err != nil || !ready {
+	if ready, err := r.pauseIBIPreparation(ctx, request, name, status); err != nil || !ready {
 		return false, err
 	}
 	objects := &unstructured.UnstructuredList{}
@@ -899,7 +900,7 @@ func (r *ProvisioningRequestReconciler) preparationDeletionMessage(ctx context.C
 	return nil
 }
 
-func (r *ProvisioningRequestReconciler) suppressIBIPreparation(ctx context.Context, request *provisioningv1alpha1.ProvisioningRequest, name string, status *provisioningv1alpha1.IBIPreProvisioningStatus) (bool, error) {
+func (r *ProvisioningRequestReconciler) pauseIBIPreparation(ctx context.Context, request *provisioningv1alpha1.ProvisioningRequest, name string, status *provisioningv1alpha1.IBIPreProvisioningStatus) (bool, error) {
 	ci := &siteconfig.ClusterInstance{}
 	if err := r.Client.Get(ctx, client.ObjectKey{Name: name, Namespace: name}, ci); err != nil {
 		if apierrors.IsNotFound(err) {
@@ -913,22 +914,50 @@ func (r *ProvisioningRequestReconciler) suppressIBIPreparation(ctx context.Conte
 	if ci.Spec.ExtraAnnotations["ImageClusterInstall"][ibiPreparationRequestAnnotation] != string(request.UID) {
 		return false, fmt.Errorf("preparation ClusterInstance ownership changed")
 	}
-	patch := client.MergeFromWithOptions(ci.DeepCopy(), client.MergeFromWithOptimisticLock{})
-	changed := false
-	for _, kind := range []string{"BareMetalHost", "ImageClusterInstall"} {
-		if !slices.Contains(ci.Spec.SuppressedManifests, kind) {
-			ci.Spec.SuppressedManifests = append(ci.Spec.SuppressedManifests, kind)
-			changed = true
+	pausedByUs := ci.Annotations[siteconfig.PausedAnnotation] == ibiPreparationPausePrefix+string(request.UID)
+	if !ci.DeletionTimestamp.IsZero() {
+		if pausedByUs {
+			return true, nil
 		}
+		return false, r.preparationDeletionMessage(ctx, request, "Waiting for SiteConfig to finish deleting the ClusterInstance")
 	}
-	if changed {
-		if err := r.Client.Patch(ctx, ci, patch); err != nil {
-			return false, fmt.Errorf("suppress preparation dependencies during cleanup: %w", err)
-		}
-		return false, nil
+	if ci.IsPaused() && !pausedByUs {
+		return false, fmt.Errorf("preparation cleanup will not replace another actor's ClusterInstance pause")
 	}
+	// SiteConfig rejects spec updates during provisioning. Instead, pause only
+	// after it has acknowledged the current render: an older in-flight render
+	// has then finished, and reconciling this unchanged generation skips render.
+	// The optimistic metadata patch fences a concurrent spec/generation change.
 	if ci.Status.ObservedGeneration != ci.Generation {
-		return false, r.preparationDeletionMessage(ctx, request, "Waiting for SiteConfig to suppress IBI installer and host manifests")
+		return false, r.preparationDeletionMessage(ctx, request, "Waiting for SiteConfig to finish rendering before pausing IBI preparation")
 	}
-	return true, nil
+	if pausedByUs {
+		return true, nil
+	}
+	patch := client.MergeFromWithOptions(ci.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	metav1.SetMetaDataAnnotation(&ci.ObjectMeta, siteconfig.PausedAnnotation, ibiPreparationPausePrefix+string(request.UID))
+	if err := r.Client.Patch(ctx, ci, patch); err != nil {
+		return false, fmt.Errorf("pause preparation dependencies during cleanup: %w", err)
+	}
+	return false, nil
+}
+
+// releaseIBIPreparationPause runs only after allocation cleanup, once deletion
+// has started. SiteConfig may then finalize without rendering the host again.
+func (r *ProvisioningRequestReconciler) releaseIBIPreparationPause(ctx context.Context, request *provisioningv1alpha1.ProvisioningRequest, ci *siteconfig.ClusterInstance) error {
+	if ci.DeletionTimestamp.IsZero() || ci.Annotations[siteconfig.PausedAnnotation] != ibiPreparationPausePrefix+string(request.UID) {
+		return nil
+	}
+	if status := ibiPreparationStatus(request); status != nil && status.ClusterInstanceUID != "" && ci.UID != status.ClusterInstanceUID {
+		return fmt.Errorf("refusing to resume deletion of a replacement ClusterInstance")
+	}
+	if ci.Spec.ExtraAnnotations["ImageClusterInstall"][ibiPreparationRequestAnnotation] != string(request.UID) {
+		return fmt.Errorf("preparation ClusterInstance ownership changed before resuming deletion")
+	}
+	patch := client.MergeFromWithOptions(ci.DeepCopy(), client.MergeFromWithOptimisticLock{})
+	delete(ci.Annotations, siteconfig.PausedAnnotation)
+	if err := r.Client.Patch(ctx, ci, patch); err != nil {
+		return fmt.Errorf("resume preparation ClusterInstance deletion: %w", err)
+	}
+	return nil
 }

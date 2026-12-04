@@ -31,9 +31,11 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/util/cert"
+	clusterv1 "open-cluster-management.io/api/cluster/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+	"sigs.k8s.io/controller-runtime/pkg/event"
 )
 
 type ibiPreparationTestFixture struct {
@@ -48,7 +50,7 @@ func newIBIPreparationTestFixture(t *testing.T) *ibiPreparationTestFixture {
 	t.Helper()
 	g := NewWithT(t)
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, provisioningv1alpha1.AddToScheme, hwmgmtv1alpha1.AddToScheme, siteconfig.AddToScheme, metal3v1alpha1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, provisioningv1alpha1.AddToScheme, hwmgmtv1alpha1.AddToScheme, siteconfig.AddToScheme, metal3v1alpha1.AddToScheme, clusterv1.AddToScheme} {
 		g.Expect(add(scheme)).To(Succeed())
 	}
 	request := &provisioningv1alpha1.ProvisioningRequest{ObjectMeta: metav1.ObjectMeta{Name: "request", UID: "request-uid", Generation: 1},
@@ -281,30 +283,60 @@ func TestIBIPreparationWatchMapperUsesClusterScope(t *testing.T) {
 	g.Expect(r.enqueueProvisioningRequestForICI(t.Context(), f.ici)).To(BeEmpty(), "old request names cannot redirect installer events")
 }
 
+func TestIBIPreparationStatusOnlyEventsWakeOwningRequest(t *testing.T) {
+	for _, update := range []string{"callback result", "timeout", "handoff", "resource version only"} {
+		t.Run(update, func(t *testing.T) {
+			g := NewWithT(t)
+			f := newIBIPreparationTestFixture(t)
+			before := f.ici.DeepCopy()
+			before.SetGeneration(2)
+			before.Object["status"] = map[string]any{"preProvisioning": map[string]any{"phase": "Booting"}}
+			after := before.DeepCopy()
+			after.SetResourceVersion("new-version")
+			switch update {
+			case "callback result":
+				g.Expect(unstructured.SetNestedField(after.Object, "success", "status", "preProvisioning", "result")).To(Succeed())
+			case "timeout":
+				g.Expect(unstructured.SetNestedField(after.Object, "Stopping", "status", "preProvisioning", "phase")).To(Succeed())
+			case "handoff":
+				g.Expect(unstructured.SetNestedSlice(after.Object, []any{map[string]any{
+					"type": "PreProvisioningCompleted", "status": "True",
+				}}, "status", "conditions")).To(Succeed())
+			}
+			g.Expect(after.GetGeneration()).To(Equal(before.GetGeneration()))
+			accepted := imageClusterInstallUpdatePredicate(event.UpdateEvent{ObjectOld: before, ObjectNew: after})
+			g.Expect(accepted).To(Equal(update != "resource version only"))
+			if accepted {
+				r := &ProvisioningRequestReconciler{Client: f.client, Logger: f.task.logger}
+				requests := r.enqueueProvisioningRequestForICI(t.Context(), after)
+				g.Expect(requests).To(HaveLen(1))
+				g.Expect(requests[0].NamespacedName).To(Equal(types.NamespacedName{Name: f.task.object.Name}))
+			}
+		})
+	}
+}
+
 func TestIBIPreparationCleanupWaitsBeforeReleasingHardware(t *testing.T) {
 	g := NewWithT(t)
 	f := newIBIPreparationTestFixture(t)
 	_, err := f.task.reconcileIBIPreparation(t.Context(), f.ci.Name)
 	g.Expect(err).ToNot(HaveOccurred())
 	f.reload(t)
-	f.ici.SetFinalizers([]string{"imageclusterinstall.extensions.hive.openshift.io/finalizer"})
+	f.ici.SetFinalizers([]string{"test/hold-installer"})
 	g.Expect(f.client.Update(t.Context(), f.ici)).To(Succeed())
-	nar := &hwmgmtv1alpha1.NodeAllocationRequest{ObjectMeta: metav1.ObjectMeta{Name: "allocated-hardware", Namespace: "oran-o2ims"}}
+	f.ci.Finalizers = []string{"test/hold-instance"}
+	f.ci.Generation++
+	g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
+	nar := &hwmgmtv1alpha1.NodeAllocationRequest{ObjectMeta: metav1.ObjectMeta{
+		Name: f.task.object.Name, Namespace: "oran-o2ims", Finalizers: []string{"test/hold-hardware"},
+	}}
 	g.Expect(f.client.Create(t.Context(), nar)).To(Succeed())
 	r := &ProvisioningRequestReconciler{Client: f.client, NoncachedClient: f.client, Logger: f.task.logger}
 	done, err := r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
 	g.Expect(err).ToNot(HaveOccurred())
 	g.Expect(done).To(BeFalse())
 	f.reload(t)
-	g.Expect(f.ci.Spec.SuppressedManifests).To(ContainElements("BareMetalHost", "ImageClusterInstall"))
-	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeTrue(), "the installer must survive until SiteConfig acknowledges suppression")
-	// The fake client does not increment generation for spec writes.
-	f.ci.Generation++
-	g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
-	done, err = r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
-	g.Expect(err).ToNot(HaveOccurred())
-	g.Expect(done).To(BeFalse())
-	f.reload(t)
+	g.Expect(f.ci.IsPaused()).To(BeFalse(), "an in-flight render must finish before pausing")
 	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeTrue())
 	f.ci.Status.ObservedGeneration = f.ci.Generation
 	g.Expect(f.client.Status().Update(t.Context(), f.ci)).To(Succeed())
@@ -312,16 +344,165 @@ func TestIBIPreparationCleanupWaitsBeforeReleasingHardware(t *testing.T) {
 	g.Expect(err).ToNot(HaveOccurred())
 	g.Expect(done).To(BeFalse())
 	f.reload(t)
+	g.Expect(f.ci.Annotations).To(HaveKeyWithValue(siteconfig.PausedAnnotation, ibiPreparationPausePrefix+string(f.task.object.UID)))
+	g.Expect(f.ci.Spec.SuppressedManifests).To(BeEmpty(), "provisioning admission forbids spec updates")
+	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeTrue())
+	done, err = r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(done).To(BeFalse())
+	f.reload(t)
 	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeFalse())
 	done, err = r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
 	g.Expect(err).ToNot(HaveOccurred())
-	g.Expect(done).To(BeFalse(), "an installer finalizer must keep allocation and credentials alive")
+	g.Expect(done).To(BeFalse(), "installer cleanup must retain allocation and credentials")
 	g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(nar), nar)).To(Succeed())
+	g.Expect(nar.DeletionTimestamp.IsZero()).To(BeTrue())
 	f.ici.SetFinalizers(nil)
 	g.Expect(f.client.Update(t.Context(), f.ici)).To(Succeed())
 	done, err = r.cleanupIBIPreparation(t.Context(), f.task.object)
 	g.Expect(err).ToNot(HaveOccurred())
-	g.Expect(done).To(BeTrue(), "allocation cleanup can proceed only after the installer disappears")
+	g.Expect(done).To(BeTrue(), "allocation cleanup may follow installer disappearance")
+	// A namespace deletion may mark the paused instance deleting. Its finalizer
+	// must remain paused until hardware has actually been deallocated.
+	g.Expect(f.client.Delete(t.Context(), f.ci)).To(Succeed())
+	done, err = r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(done).To(BeFalse())
+	g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(f.ci), f.ci)).To(Succeed())
+	g.Expect(f.ci.IsPaused()).To(BeTrue())
+	g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(nar), nar)).To(Succeed())
+	g.Expect(nar.DeletionTimestamp.IsZero()).To(BeFalse())
+	nar.Finalizers = nil
+	g.Expect(f.client.Update(t.Context(), nar)).To(Succeed())
+	done, err = r.handleProvisioningRequestDeletion(t.Context(), f.task.object)
+	g.Expect(err).ToNot(HaveOccurred())
+	g.Expect(done).To(BeFalse())
+	g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(f.ci), f.ci)).To(Succeed())
+	g.Expect(f.ci.IsPaused()).To(BeFalse(), "SiteConfig may finalize only after allocation is gone")
+}
+
+func TestIBIPreparationCleanupWaitsForDeletingClusterWithoutRendering(t *testing.T) {
+	for _, suppressed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("already suppressed=%t", suppressed), func(t *testing.T) {
+			g := NewWithT(t)
+			f := newIBIPreparationTestFixture(t)
+			f.task.object.Status.ProvisioningStatus.ProvisioningPhase = provisioningv1alpha1.StateDeleting
+			g.Expect(f.client.Status().Update(t.Context(), f.task.object)).To(Succeed())
+			if suppressed {
+				f.ci.Spec.SuppressedManifests = []string{"BareMetalHost", "ImageClusterInstall"}
+			}
+			// Deletion increments generation without another normal render.
+			f.ci.Generation++
+			f.ci.Finalizers = []string{"clusterinstance.siteconfig.open-cluster-management.io/finalizer"}
+			g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
+			g.Expect(f.client.Delete(t.Context(), f.ci)).To(Succeed())
+			g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(f.ci), f.ci)).To(Succeed())
+			before := f.ci.DeepCopy()
+
+			r := &ProvisioningRequestReconciler{Client: f.client, Logger: f.task.logger}
+			ready, err := r.cleanupIBIPreparation(t.Context(), f.task.object)
+			g.Expect(err).ToNot(HaveOccurred())
+			g.Expect(ready).To(BeFalse(), "SiteConfig must finish deletion before remaining cleanup advances")
+			f.reload(t)
+			g.Expect(f.task.object.Status.ProvisioningStatus.ProvisioningDetails).To(Equal(
+				"Waiting for SiteConfig to finish deleting the ClusterInstance"))
+			g.Expect(f.ci.Spec).To(Equal(before.Spec), "a deleting ClusterInstance must not be changed for another render")
+			g.Expect(f.ci.ResourceVersion).To(Equal(before.ResourceVersion))
+			g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeTrue())
+		})
+	}
+}
+
+func TestIBIPreparationCleanupDoesNotRequireSpecUpdates(t *testing.T) {
+	g := NewWithT(t)
+	f := newIBIPreparationTestFixture(t)
+	f.ici.SetFinalizers([]string{"test/hold-installer"})
+	g.Expect(f.client.Update(t.Context(), f.ici)).To(Succeed())
+	c := interceptor.NewClient(f.client, interceptor.Funcs{Patch: func(ctx context.Context, base client.WithWatch, object client.Object, patch client.Patch, options ...client.PatchOption) error {
+		if _, ok := object.(*siteconfig.ClusterInstance); ok {
+			data, err := patch.Data(object)
+			g.Expect(err).ToNot(HaveOccurred())
+			var fields map[string]any
+			g.Expect(json.Unmarshal(data, &fields)).To(Succeed())
+			if _, changesSpec := fields["spec"]; changesSpec {
+				return apierrors.NewForbidden(schema.GroupResource{Resource: "clusterinstances"}, object.GetName(), errors.New("spec update not allowed during provisioning"))
+			}
+		}
+		return base.Patch(ctx, object, patch, options...)
+	}})
+	r := &ProvisioningRequestReconciler{Client: c, Logger: f.task.logger}
+	for range 2 {
+		ready, err := r.cleanupIBIPreparation(t.Context(), f.task.object)
+		g.Expect(err).ToNot(HaveOccurred())
+		g.Expect(ready).To(BeFalse())
+	}
+	f.reload(t)
+	g.Expect(f.ci.IsPaused()).To(BeTrue())
+	g.Expect(f.ci.Spec.SuppressedManifests).To(BeEmpty())
+	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeFalse())
+}
+
+func TestIBIPreparationCleanupPreservesAnotherActorsPause(t *testing.T) {
+	g := NewWithT(t)
+	f := newIBIPreparationTestFixture(t)
+	f.ci.Annotations = map[string]string{siteconfig.PausedAnnotation: "user maintenance"}
+	g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
+	r := &ProvisioningRequestReconciler{Client: f.client, Logger: f.task.logger}
+	ready, err := r.cleanupIBIPreparation(t.Context(), f.task.object)
+	g.Expect(ready).To(BeFalse())
+	g.Expect(err).To(MatchError(ContainSubstring("another actor")))
+	f.reload(t)
+	g.Expect(f.ci.Annotations[siteconfig.PausedAnnotation]).To(Equal("user maintenance"))
+	g.Expect(f.ici.GetDeletionTimestamp().IsZero()).To(BeTrue())
+}
+
+func TestIBIPreparationPauseReleasePreservesIdentityAndOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		deleting   bool
+		change     func(*ibiPreparationTestFixture)
+		wantError  bool
+		wantPaused bool
+	}{
+		{name: "still active", wantPaused: true},
+		{name: "deletion started", deleting: true},
+		{name: "user replaced pause", deleting: true, change: func(f *ibiPreparationTestFixture) {
+			f.ci.Annotations[siteconfig.PausedAnnotation] = "user maintenance"
+		}, wantPaused: true},
+		{name: "replacement instance", deleting: true, change: func(f *ibiPreparationTestFixture) {
+			ibiPreparationStatus(f.task.object).ClusterInstanceUID = "another-instance"
+		}, wantError: true, wantPaused: true},
+		{name: "changed request owner", deleting: true, change: func(f *ibiPreparationTestFixture) {
+			f.ci.Spec.ExtraAnnotations["ImageClusterInstall"][ibiPreparationRequestAnnotation] = "another-request"
+		}, wantError: true, wantPaused: true},
+		{name: "lost request status", deleting: true, change: func(f *ibiPreparationTestFixture) {
+			f.task.object.Status.Extensions.ClusterDetails = nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := NewWithT(t)
+			f := newIBIPreparationTestFixture(t)
+			f.ci.Annotations = map[string]string{siteconfig.PausedAnnotation: ibiPreparationPausePrefix + string(f.task.object.UID)}
+			f.ci.Finalizers = []string{"test/hold-instance"}
+			if tc.change != nil {
+				tc.change(f)
+			}
+			g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
+			if tc.deleting {
+				g.Expect(f.client.Delete(t.Context(), f.ci)).To(Succeed())
+				g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(f.ci), f.ci)).To(Succeed())
+			}
+			r := &ProvisioningRequestReconciler{Client: f.client, Logger: f.task.logger}
+			err := r.releaseIBIPreparationPause(t.Context(), f.task.object, f.ci)
+			if tc.wantError {
+				g.Expect(err).To(HaveOccurred())
+			} else {
+				g.Expect(err).ToNot(HaveOccurred())
+			}
+			g.Expect(f.client.Get(t.Context(), client.ObjectKeyFromObject(f.ci), f.ci)).To(Succeed())
+			g.Expect(f.ci.IsPaused()).To(Equal(tc.wantPaused))
+		})
+	}
 }
 
 func TestIBIPreparationCleanupRecoversIntentAndRejectsReplacements(t *testing.T) {
@@ -552,12 +733,7 @@ func TestIBIPreparationTimeoutFinishesCleanupBeforeTerminalFailure(t *testing.T)
 	g.Expect(err).ToNot(HaveOccurred())
 	g.Expect(result.RequeueAfter).To(BeNumerically(">", 0))
 	f.reload(t)
-	g.Expect(f.ci.Spec.SuppressedManifests).To(ContainElements("ImageClusterInstall", "BareMetalHost"))
-	// Simulate SiteConfig's generation acknowledgement.
-	f.ci.Generation++
-	g.Expect(f.client.Update(t.Context(), f.ci)).To(Succeed())
-	f.ci.Status.ObservedGeneration = f.ci.Generation
-	g.Expect(f.client.Status().Update(t.Context(), f.ci)).To(Succeed())
+	g.Expect(f.ci.Annotations).To(HaveKeyWithValue(siteconfig.PausedAnnotation, ibiPreparationPausePrefix+string(f.task.object.UID)))
 	result, err = f.task.run(t.Context())
 	g.Expect(err).ToNot(HaveOccurred())
 	g.Expect(result.RequeueAfter).To(BeNumerically(">", 0))

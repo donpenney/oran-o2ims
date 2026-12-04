@@ -70,6 +70,14 @@ must first be released through its existing workflow. Although BMO now permits
 clearing `externallyProvisioned`, changing that field alone does not release an
 existing installation or make a running server safe to overwrite.
 
+Normal agent inspection can leave its ISO mounted for Ironic fast-track reuse.
+The development Ironic build records its published agent media and retires
+those exact media, after confirming power-off, before attaching the live ISO
+and preparation configuration. Unrecorded or unrelated media are preserved.
+For the inspection-to-preparation lab case, recreate and inspect the target
+BMH after deploying the updated Ironic build so that this ownership record
+exists. An inspection performed by an older build does not create that record.
+
 ## Preparation-specific templates
 
 Use a separate ClusterTemplate and ClusterInstance defaults ConfigMap for this
@@ -156,12 +164,26 @@ Inspect `status.extensions.clusterDetails.ibiPreProvisioningStatus`, the
 follow progress. Restarts reuse the recorded target identities, accepted
 configuration, deadlines, and completion time.
 
-On cancellation or PR deletion, first suppress BMH and ICI manifests and wait
-for SiteConfig to observe that change. Then delete the pinned ICI and wait for
-its finalizer to finish. Only afterwards may O-Cloud Manager release allocated
-hardware, credentials, and the remaining cluster resources. Timeout follows
-the same cleanup ordering. A cleanup failure retains the resources needed to
-finish safely.
+On cancellation or PR deletion, wait for SiteConfig to acknowledge the current
+ClusterInstance generation, then apply its pause annotation with the request
+UID as ownership information. SiteConfig skips rendering an already observed
+generation, and the optimistic metadata patch protects against a concurrent
+spec change. This avoids changing `suppressedManifests`, which stock SiteConfig
+admission rejects while provisioning is active. An existing pause owned by
+another actor is preserved.
+
+Delete the pinned ICI and wait for its finalizer to finish while SiteConfig
+remains paused. Only afterwards may O-Cloud Manager release allocated hardware
+and credentials. Start ClusterInstance deletion before removing our pause, so
+SiteConfig resumes only its finalizer, after hardware deallocation has removed
+its ownership of the inventory BMH. Timeout uses the same preparation cleanup
+ordering; its pause remains until request deletion releases the allocation.
+A cleanup failure retains the resources needed to finish safely.
+
+An initial render that never reaches `observedGeneration` remains an open
+recovery case: cleanup keeps allocation held rather than treating an
+unacknowledged render as fenced. This case needs further qualification before
+the preparation recovery work is complete.
 
 The admission probe confirms the creation-gate and host-binding API contract;
 it does not certify BMO/Ironic compatibility, callback reachability, or ISO

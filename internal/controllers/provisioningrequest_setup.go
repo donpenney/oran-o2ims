@@ -160,13 +160,7 @@ func (r *ProvisioningRequestReconciler) SetupWithManager(mgr ctrl.Manager) error
 				CreateFunc:  func(event.CreateEvent) bool { return true },
 				DeleteFunc:  func(event.DeleteEvent) bool { return true },
 				GenericFunc: func(event.GenericEvent) bool { return false },
-				UpdateFunc: func(e event.UpdateEvent) bool {
-					old, oldOK := e.ObjectOld.(*unstructured.Unstructured)
-					current, currentOK := e.ObjectNew.(*unstructured.Unstructured)
-					return oldOK && currentOK && (!equality.Semantic.DeepEqual(old.Object["status"], current.Object["status"]) ||
-						old.GetGeneration() != current.GetGeneration() || !old.GetDeletionTimestamp().Equal(current.GetDeletionTimestamp()) ||
-						!equality.Semantic.DeepEqual(old.GetAnnotations(), current.GetAnnotations()) || !equality.Semantic.DeepEqual(old.GetLabels(), current.GetLabels()))
-				},
+				UpdateFunc:  imageClusterInstallUpdatePredicate,
 			}))
 	} else if !meta.IsNoMatchError(err) {
 		return fmt.Errorf("discover optional IBI preparation watch: %w", err)
@@ -359,6 +353,16 @@ func (r *ProvisioningRequestReconciler) enqueueProvisioningRequestForPolicy(
 	}
 
 	return requests
+}
+
+// Callback results and cleanup acknowledgements change only ICI status, so
+// generation-only filtering would lose the events needed to advance the PR.
+func imageClusterInstallUpdatePredicate(e event.UpdateEvent) bool {
+	old, oldOK := e.ObjectOld.(*unstructured.Unstructured)
+	current, currentOK := e.ObjectNew.(*unstructured.Unstructured)
+	return oldOK && currentOK && (!equality.Semantic.DeepEqual(old.Object["status"], current.Object["status"]) ||
+		old.GetGeneration() != current.GetGeneration() || !old.GetDeletionTimestamp().Equal(current.GetDeletionTimestamp()) ||
+		!equality.Semantic.DeepEqual(old.GetAnnotations(), current.GetAnnotations()) || !equality.Semantic.DeepEqual(old.GetLabels(), current.GetLabels()))
 }
 
 // The ICI is namespaced; its owning ProvisioningRequest is cluster-scoped.
